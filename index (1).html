@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Balaji School fees</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#eef1f6;color:#172033}
+header{background:#8a1c2b;color:#fff;padding:14px 16px;font-size:22px;font-weight:700}
+main{max-width:940px;margin:auto;padding:16px}h2{margin-top:0;color:#8a1c2b}
+section{background:#fff;border:1px solid #ccd3e0;border-radius:6px;padding:16px;margin-bottom:16px;overflow-x:auto}
+form,.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end}
+label{display:grid;gap:4px;font-size:14px}
+input,select,button{font:inherit;padding:8px;border:1px solid #9aa5bb;border-radius:4px;background:#fff;color:#172033}
+button{background:#8a1c2b;color:#fff;cursor:pointer}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:10px}td,th{border-bottom:1px solid #dde2ec;padding:6px;text-align:left}
+.x td{text-decoration:line-through;opacity:.5}[hidden]{display:none!important}
+#slip{border:2px dashed #8a1c2b}
+@media print{body{background:#fff}header,main>*:not(#slip),#slip button,#slip a{display:none}}
+</style></head><body><header>Balaji School fees</header><main>
+<div id="login">
+<section id="tbox"><h2>Teacher</h2><form id="tl"><label>Your name<input name="n" required></label><button>Enter</button></form></section>
+<section><h2>Admin</h2><p id="hint"></p><form id="al"><label>Name<input name="n" required></label><label>Password<input name="p" type="password" required></label><button>Unlock</button></form></section>
+</div>
+<p id="who" hidden><span></span> <button id="out">Log out</button> <button onclick="location.reload()">Lock app</button></p>
+<section id="entry" hidden><h2>Take fee</h2><form id="f">
+<label>Student name<input name="name" list="names" required></label><datalist id="names"></datalist>
+<label>Father’s name<input name="parent" required></label><label>Class<input name="cls" required></label>
+<label>Parent’s mobile<input name="phone" inputmode="tel" pattern="[0-9]{10}" title="10 digits"></label>
+<label>Fee type<select name="type"><option>Tuition</option><option>Admission</option><option>Exam</option><option>Transport</option><option>Late fine</option><option>Other</option></select></label>
+<label>Month / term<input name="period"></label><label>Amount (₹)<input name="amt" type="number" min="1" required></label>
+<label>Paid by<select name="mode"><option>Cash</option><option>UPI</option><option>Cheque</option></select></label>
+<label>UPI / cheque no.<input name="ref"></label><button>Save and make slip</button></form></section>
+<section id="slip" hidden></section>
+<section id="reg" hidden><h2>Register</h2><div class="row"><label>From<input type="date" id="from"></label><label>To<input type="date" id="to"></label><label>Search<input id="q"></label></div>
+<p id="total"></p><table><thead><tr><th>Slip</th><th>Date</th><th>Student</th><th>Class</th><th>₹</th><th>Mode</th><th>Teacher</th><th></th></tr></thead><tbody id="rows"></tbody></table></section>
+<div id="admin" hidden>
+<section><h2>Balances</h2><div class="row"><label>Search<input id="find"></label><label>Show<select id="only"><option value="">All students</option><option value="1">Only pending</option></select></label></div><p id="due"></p>
+<table><thead><tr><th>Student</th><th>Father</th><th>Class</th><th>Total fee</th><th>Paid</th><th>Balance</th></tr></thead><tbody id="stu"></tbody></table></section>
+<section><h2>Settings and backup</h2><div class="row"><label>School address on slip<input id="addr"></label><label>New password<input type="password" id="np"></label><button id="cp">Change password</button></div>
+<p><button id="csv">Download for Excel (not encrypted)</button> <button id="bak">Download encrypted backup</button></p>
+<div class="row"><label>Backup file<input type="file" id="file" accept=".json"></label><label>That backup’s password<input type="password" id="bp"></label><button id="res">Restore</button></div></section>
+</div></main>
+<script>
+const $=i=>document.getElementById(i),VAULT='balajiVault',enc=new TextEncoder();
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const rs=n=>'₹'+Number(n).toLocaleString('en-IN');
+const key=r=>[r.name,r.parent,r.cls].map(v=>String(v??'').trim().toLowerCase()).join('|');
+const b64=a=>{let s='';new Uint8Array(a).forEach(b=>s+=String.fromCharCode(b));return btoa(s)};
+const un=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+let db={list:[],fees:{},addr:''},K=null,salt=null,user='',admin=false,queue=Promise.resolve(),idle;
+const stored=()=>localStorage.getItem(VAULT);
+async function derive(p,s){const m=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveKey']);
+return crypto.subtle.deriveKey({name:'PBKDF2',salt:s,iterations:600000,hash:'SHA-256'},m,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function open(text,p){const v=JSON.parse(text),s=un(v.salt),k=await derive(p,s);
+const d=await crypto.subtle.decrypt({name:'AES-GCM',iv:un(v.iv)},k,un(v.data));return{k,s,d:JSON.parse(new TextDecoder().decode(d))}}
+function save(){return queue=queue.then(async()=>{try{const iv=crypto.getRandomValues(new Uint8Array(12));
+const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},K,enc.encode(JSON.stringify(db)));
+localStorage.setItem(VAULT,JSON.stringify({salt:b64(salt),iv:b64(iv),data:b64(data)}));return true}catch(e){alert('NOT SAVED. Stop and download a backup.');return false}})}
+function screen(){$('login').hidden=!!user;$('who').hidden=!user;$('entry').hidden=!user||admin;$('reg').hidden=!user;$('admin').hidden=!admin;$('slip').hidden=true;
+$('tbox').hidden=!K;$('hint').textContent=K?'':stored()?'Admin unlocks the app first. After that teachers enter with only their name.':'First time: choose an admin password (6 or more characters, longer is safer). If you forget it, the records cannot be recovered.';
+if(!user)return;$('who').firstChild.textContent=(admin?'Admin: ':'Teacher: ')+user;$('from').value=$('to').value=today();$('from').disabled=$('to').disabled=!admin;$('addr').value=db.addr;show()}
+$('al').onsubmit=async e=>{e.preventDefault();const f=e.target,p=f.p.value;
+if(f.n.value.trim().toLowerCase()!=='babita')return alert('Wrong name or password.');
+try{if(stored()){const o=await open(stored(),p);K=o.k;salt=o.s;db=o.d}else{
+if(p.length<6)return alert('Use 6 or more characters.');
+db.list=JSON.parse(localStorage.getItem('balajiFees'))||[];db.fees=JSON.parse(localStorage.getItem('balajiTotals'))||{};
+salt=crypto.getRandomValues(new Uint8Array(16));K=await derive(p,salt);if(!await save()){K=null;return}
+localStorage.removeItem('balajiFees');localStorage.removeItem('balajiTotals')}}catch(x){return alert('Wrong password, or saved data is damaged.')}
+f.reset();user='Babita';admin=true;screen()};
+$('tl').onsubmit=e=>{e.preventDefault();const n=e.target.n.value.trim();if(!n||!K)return;user=n;admin=false;e.target.reset();screen()};
+$('out').onclick=()=>{user='';admin=false;screen()};
+const paid=k=>db.list.filter(r=>!r.void&&key(r)===k).reduce((a,r)=>a+Number(r.amt),0);
+function slipText(r){const k=key(r);return `Balaji School fee receipt ${r.no}\nDate: ${r.date}\nStudent: ${r.name}, class ${r.cls}\nFee: ${r.type} ${r.period||''}\nAmount: ${rs(r.amt)} (${r.mode})${k in db.fees?'\nBalance today: '+rs(db.fees[k]-paid(k)):''}`}
+function slip(r){const s=$('slip');s.hidden=false;
+s.innerHTML=`<h2>Balaji School</h2><p>${esc(db.addr)}</p><p style="white-space:pre-line">${esc(slipText(r))}\nFather: ${esc(r.parent)}\nRef: ${esc(r.ref)}\nReceived by: ${esc(r.by)}${r.void?'\nCANCELLED':''}</p><p>Signature: ________</p><button onclick="print()">Print slip</button> <a id="wa" target="_blank" rel="noopener">Send on WhatsApp</a>`;
+$('wa').hidden=r.void||!r.phone;$('wa').href='https://wa.me/91'+encodeURIComponent(r.phone)+'?text='+encodeURIComponent(slipText(r));s.scrollIntoView()}
+function show(){const a=$('from').value,z=$('to').value,q=$('q').value.toLowerCase();
+const v=db.list.filter(r=>(!a||r.date>=a)&&(!z||r.date<=z)&&(key(r)+'|'+r.no).includes(q)),ok=v.filter(r=>!r.void);
+const sum=x=>x.reduce((t,r)=>t+Number(r.amt),0),by=f=>[...new Set(ok.map(r=>r[f]||'Unknown'))].map(n=>esc(n)+' '+rs(sum(ok.filter(r=>(r[f]||'Unknown')===n)))).join(', ');
+$('total').innerHTML=`<b>Total ${rs(sum(ok))}</b> from ${ok.length} slips<br>${by('mode')}<br>${by('type')}${admin?'<br>By teacher: '+by('by'):''}`;
+$('rows').innerHTML=v.map(r=>`<tr class="${r.void?'x':''}"><td>${esc(r.no)}</td><td>${esc(r.date)}</td><td>${esc(r.name)}</td><td>${esc(r.cls)}</td><td>${rs(r.amt)}</td><td>${esc(r.mode)}</td><td>${esc(r.by)}</td><td><button data-s="${esc(r.no)}">Slip</button>${admin&&!r.void?` <button data-c="${esc(r.no)}">Cancel</button>`:''}</td></tr>`).join('');
+$('names').innerHTML=[...new Set(db.list.map(r=>r.name))].map(n=>`<option value="${esc(n)}">`).join('');if(admin)students()}
+function students(){const m=new Map(db.list.map(r=>[key(r),r])),q=$('find').value.toLowerCase(),pend=k=>k in db.fees?db.fees[k]-paid(k):0;
+let due=0;m.forEach((r,k)=>due+=Math.max(0,pend(k)));$('due').textContent='Still to collect: '+rs(due);
+$('stu').innerHTML=[...m].filter(([k])=>k.includes(q)&&(!$('only').value||pend(k)>0)).map(([k,r])=>`<tr><td>${esc(r.name)}</td><td>${esc(r.parent)}</td><td>${esc(r.cls)}</td><td><input type="number" min="0" style="width:100px" data-k="${esc(k)}" value="${esc(db.fees[k])}"></td><td>${rs(paid(k))}</td><td>${k in db.fees?rs(pend(k)):'Set total fee'}</td></tr>`).join('')}
+$('f').elements.name.onchange=e=>{const f=$('f').elements,m=db.list.filter(r=>r.name===e.target.value);
+if(m.length&&new Set(m.map(key)).size===1)['parent','cls','phone'].forEach(n=>f[n].value=m[0][n]||'')};
+$('f').onsubmit=async e=>{e.preventDefault();const f=e.target,r=Object.fromEntries(new FormData(f));
+Object.assign(r,{amt:Number(r.amt),date:today(),by:user,no:db.list.reduce((m,x)=>Math.max(m,x.no),0)+1});
+if(db.list.some(x=>!x.void&&x.date===r.date&&key(x)===key(r)&&x.amt===r.amt&&x.type===r.type)&&!confirm('Same fee already entered today. Save again?'))return;
+const b=f.querySelector('button');b.disabled=true;db.list.push(r);if(await save()){f.reset();show();slip(r)}else db.list.pop();b.disabled=false};
+$('rows').onclick=async e=>{const {s,c}=e.target.dataset,r=db.list.find(x=>String(x.no)===(s||c));if(!r)return;
+if(s)return slip(r);if(admin&&confirm('Cancel slip '+c+'?')){r.void=true;await save();show()}};
+$('stu').onchange=async e=>{const k=e.target.dataset.k,v=e.target.value;if(v==='')delete db.fees[k];else db.fees[k]=Number(v);await save();students()};
+['from','to','q'].forEach(i=>$(i).oninput=show);$('find').oninput=$('only').onchange=students;
+$('addr').onchange=e=>{db.addr=e.target.value;save()};
+$('cp').onclick=async()=>{const p=$('np').value;if(p.length<6)return alert('Use 6 or more characters.');salt=crypto.getRandomValues(new Uint8Array(16));K=await derive(p,salt);if(await save()){$('np').value='';alert('Password changed. Older backups still use the old one.')}};
+function down(text,name){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text]));a.download=name;a.click()}
+$('bak').onclick=async()=>{await queue;down(stored(),'balaji-backup-'+today()+'.json')};
+$('csv').onclick=()=>{const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+down('\ufeff'+[['Slip','Date','Student','Father','Class','Mobile','Fee','Period','Mode','Ref','Amount','Teacher','Status'],...db.list.map(r=>[r.no,r.date,r.name,r.parent,r.cls,r.phone,r.type,r.period,r.mode,r.ref,r.amt,r.by,r.void?'Cancelled':'Paid'])].map(x=>x.map(q).join(',')).join('\n'),'balaji-fees-'+today()+'.csv')};
+$('res').onclick=async()=>{try{const o=await open(await $('file').files[0].text(),$('bp').value);if(!confirm('Replace all current records with this backup?'))return;
+db=o.d;await save();$('bp').value='';show();alert('Restored. Your current password stays.')}catch(x){alert('Choose the file and enter its correct password.')}};
+const rest=()=>{clearTimeout(idle);idle=setTimeout(()=>{if(user){user='';admin=false;screen()}},600000)};
+['click','keydown'].forEach(n=>addEventListener(n,rest));addEventListener('storage',()=>location.reload());
+screen();
+</script></body></html>
